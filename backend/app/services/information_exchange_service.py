@@ -1,3 +1,5 @@
+
+import json
 import re
 from typing import Any
 
@@ -28,6 +30,44 @@ def _clean_email_reply(value: str | None) -> str:
         text_value = text_value[:quoted.start()].strip()
 
     return text_value
+
+
+def _parse_attachments(value: Any) -> list[dict[str, Any]]:
+    """Normalize PostgreSQL JSONB attachment metadata."""
+
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return []
+
+    if not isinstance(value, list):
+        return []
+
+    allowed_fields = (
+        "attachment_id",
+        "file_name",
+        "mime_type",
+        "file_size",
+        "uploaded_at",
+    )
+
+    attachments: list[dict[str, Any]] = []
+
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+
+        attachment = {
+            field: item[field]
+            for field in allowed_fields
+            if field in item
+        }
+
+        if attachment.get("attachment_id"):
+            attachments.append(attachment)
+
+    return attachments
 
 
 def _load_accessible_ticket(
@@ -93,6 +133,7 @@ def get_information_exchange(
                 ticket_number,
             )
 
+            # Retrieve information requests successfully delivered to the student.
             request_rows = db.execute(
                 text(
                     """
@@ -109,12 +150,17 @@ def get_information_exchange(
                       AND r.response_type = 'INFORMATION_REQUEST'
                       AND r.approval_status = 'APPROVED'
                       AND r.delivery_status = 'SENT'
-                    ORDER BY COALESCE(r.sent_at, r.created_at), r.response_id
+                    ORDER BY
+                        COALESCE(r.sent_at, r.created_at),
+                        r.response_id
                     """
                 ),
-                {"ticket_id": ticket["ticket_id"]},
+                {
+                    "ticket_id": ticket["ticket_id"],
+                },
             ).mappings().all()
 
+            # Retrieve student replies and their associated private attachments.
             reply_rows = db.execute(
                 text(
                     """
@@ -123,22 +169,114 @@ def get_information_exchange(
                         a.details ->> 'message' AS message,
                         a.details ->> 'channel' AS channel,
                         a.created_at,
-                        student.full_name AS author_name
+                        student.full_name AS author_name,
+
+                        COALESCE(
+                            (
+                                SELECT jsonb_agg(
+                                    jsonb_build_object(
+                                        'attachment_id',
+                                            file.attachment_id::text,
+                                        'file_name',
+                                            file.file_name,
+                                        'mime_type',
+                                            file.mime_type,
+                                        'file_size',
+                                            file.file_size,
+                                        'uploaded_at',
+                                            file.uploaded_at
+                                    )
+                                    ORDER BY
+                                        file.uploaded_at,
+                                        file.attachment_id
+                                )
+                                FROM public.information_reply_attachments file
+                                WHERE file.reply_audit_id = a.audit_id
+                                  AND file.ticket_id = a.entity_id
+                            ),
+                            '[]'::jsonb
+                        ) AS attachments
+
                     FROM public.audit_logs a
+
                     LEFT JOIN public.users student
                       ON student.user_id = a.actor_user_id
+
                     WHERE a.entity_type = 'TICKET'
                       AND a.entity_id = CAST(:ticket_id AS UUID)
                       AND a.action = 'STUDENT_INFORMATION_REPLY_RECEIVED'
                       AND a.outcome = 'SUCCESS'
+
                     ORDER BY a.created_at, a.event_sequence
                     """
                 ),
-                {"ticket_id": ticket["ticket_id"]},
+                {
+                    "ticket_id": ticket["ticket_id"],
+                },
             ).mappings().all()
+
+            # Determine whether the latest delivered information request
+            # is still awaiting a student reply.
+            latest_request = db.execute(
+                text(
+                    """
+                    SELECT
+                        r.response_id::text AS response_id,
+                        r.approval_status,
+                        r.delivery_status
+                    FROM public.responses r
+                    WHERE r.ticket_id = CAST(:ticket_id AS UUID)
+                      AND r.response_type = 'INFORMATION_REQUEST'
+                    ORDER BY
+                        r.created_at DESC,
+                        r.response_id DESC
+                    LIMIT 1
+                    """
+                ),
+                {
+                    "ticket_id": ticket["ticket_id"],
+                },
+            ).mappings().first()
+
+            has_reply_to_latest_request = False
+
+            if latest_request is not None:
+                has_reply_to_latest_request = db.execute(
+                    text(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM public.audit_logs a
+                            WHERE a.entity_type = 'TICKET'
+                              AND a.entity_id = CAST(:ticket_id AS UUID)
+                              AND a.action =
+                                  'STUDENT_INFORMATION_REPLY_RECEIVED'
+                              AND a.outcome = 'SUCCESS'
+                              AND a.details ->> 'information_request_id'
+                                  = :information_request_id
+                        )
+                        """
+                    ),
+                    {
+                        "ticket_id": ticket["ticket_id"],
+                        "information_request_id": (
+                            latest_request["response_id"]
+                        ),
+                    },
+                ).scalar_one()
+
+            can_reply = (
+                actor["role"] == "STUDENT"
+                and ticket["status"] == "NEEDS_INFORMATION"
+                and latest_request is not None
+                and latest_request["approval_status"] == "APPROVED"
+                and latest_request["delivery_status"] == "SENT"
+                and not has_reply_to_latest_request
+            )
 
             items: list[dict[str, Any]] = []
 
+            # Add delivered staff information requests to the timeline.
             for row in request_rows:
                 message = (row["message"] or "").strip()
 
@@ -151,17 +289,33 @@ def get_information_exchange(
                         "kind": "INFORMATION_REQUEST",
                         "direction": "STAFF_TO_STUDENT",
                         "author_role": "STAFF",
-                        "author_name": row["author_name"] or "University Staff",
+                        "author_name": (
+                            row["author_name"] or "University Staff"
+                        ),
                         "channel": "GMAIL",
                         "message": message,
-                        "created_at": row["sent_at"] or row["created_at"],
+                        "created_at": (
+                            row["sent_at"] or row["created_at"]
+                        ),
+                        "attachments": [],
                     }
                 )
 
+            # Add Gmail and web-portal student replies to the timeline.
             for row in reply_rows:
-                message = _clean_email_reply(row["message"])
+                channel = (row["channel"] or "GMAIL").upper()
 
-                if not message:
+                if channel == "GMAIL":
+                    message = _clean_email_reply(row["message"])
+                else:
+                    message = (row["message"] or "").strip()
+
+                attachments = _parse_attachments(
+                    row["attachments"]
+                )
+
+                # Preserve attachment-only timeline entries if they exist.
+                if not message and not attachments:
                     continue
 
                 items.append(
@@ -171,18 +325,22 @@ def get_information_exchange(
                         "direction": "STUDENT_TO_STAFF",
                         "author_role": "STUDENT",
                         "author_name": row["author_name"] or "Student",
-                        "channel": (row["channel"] or "GMAIL").upper(),
+                        "channel": channel,
                         "message": message,
                         "created_at": row["created_at"],
+                        "attachments": attachments,
                     }
                 )
 
-            items.sort(key=lambda item: item["created_at"])
+            items.sort(
+                key=lambda item: item["created_at"]
+            )
 
             return {
                 "ticket_number": ticket["ticket_number"],
                 "ticket_status": ticket["status"],
                 "viewer_role": actor["role"],
+                "can_reply": bool(can_reply),
                 "items": items,
             }
 
