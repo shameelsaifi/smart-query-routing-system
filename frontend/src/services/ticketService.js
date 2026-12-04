@@ -1,4 +1,5 @@
-﻿import { apiRequest } from './apiClient'
+﻿
+import { apiRequest } from './apiClient'
 
 
 export function createTicket(
@@ -282,8 +283,7 @@ export function startTicket(
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketNumber)}/start`,
     {
-      method:
-        'PATCH',
+      method: 'PATCH',
 
       accessToken,
 
@@ -302,8 +302,7 @@ export function resolveTicket(
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketNumber)}/resolve`,
     {
-      method:
-        'PATCH',
+      method: 'PATCH',
 
       accessToken,
 
@@ -326,8 +325,7 @@ export function getTicketResponse(
       accessToken,
       signal,
 
-      cache:
-        'no-store',
+      cache: 'no-store',
 
       errorMessage: (
         'Response workspace could not be loaded.'
@@ -345,8 +343,7 @@ export function saveTicketResponse(
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketNumber)}/response`,
     {
-      method:
-        'PUT',
+      method: 'PUT',
 
       accessToken,
       body: payload,
@@ -367,8 +364,7 @@ export function approveTicketResponse(
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketNumber)}/response/approve`,
     {
-      method:
-        'POST',
+      method: 'POST',
 
       accessToken,
       body: payload,
@@ -388,8 +384,7 @@ export function queueResponseDelivery(
   return apiRequest(
     `/email-delivery/responses/${encodeURIComponent(responseId)}/queue`,
     {
-      method:
-        'POST',
+      method: 'POST',
 
       accessToken,
 
@@ -409,8 +404,7 @@ export function createInformationRequest(
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketNumber)}/information-request`,
     {
-      method:
-        'POST',
+      method: 'POST',
 
       accessToken,
 
@@ -437,11 +431,85 @@ export function getInformationExchange(
       accessToken,
       signal,
 
-      cache:
-        'no-store',
+      cache: 'no-store',
 
       errorMessage: (
         'Information exchange could not be loaded.'
+      ),
+    },
+  )
+}
+
+
+/*
+ * Student submits the requested information.
+ * Attachments are sent as multipart/form-data.
+ */
+export function submitInformationReply(
+  accessToken,
+  ticketNumber,
+  message,
+  attachments = [],
+) {
+  const formData =
+    new FormData()
+
+
+  formData.append(
+    'message',
+    message,
+  )
+
+
+  for (
+    const file of Array.from(attachments)
+  ) {
+    formData.append(
+      'attachments',
+      file,
+      file.name,
+    )
+  }
+
+
+  return apiRequest(
+    `/tickets/${encodeURIComponent(ticketNumber)}/information-reply`,
+    {
+      method: 'POST',
+
+      accessToken,
+      body: formData,
+
+      errorMessage: (
+        'Your information could not be submitted. '
+        + 'Please try again.'
+      ),
+    },
+  )
+}
+
+
+/*
+ * Downloads an attachment submitted with a student reply.
+ * Returns a Blob.
+ */
+export function downloadInformationReplyAttachment(
+  accessToken,
+  ticketNumber,
+  attachmentId,
+  signal,
+) {
+  return apiRequest(
+    `/tickets/${encodeURIComponent(ticketNumber)}/information-reply/attachments/${encodeURIComponent(attachmentId)}/download`,
+    {
+      accessToken,
+      signal,
+
+      responseType: 'blob',
+
+      errorMessage: (
+        'Attachment could not be downloaded. '
+        + 'Please try again.'
       ),
     },
   )
@@ -460,6 +528,111 @@ export function getHodDashboard(
 
       errorMessage: (
         'HOD dashboard could not be loaded.'
+      ),
+    },
+  )
+}
+
+
+/*
+ * Loads the complete ticket review information for HOD.
+ *
+ * Includes:
+ * - Original student query
+ * - Student details
+ * - Original query attachments
+ * - Information requests and student replies
+ * - Student reply attachments
+ * - Status history
+ * - Escalation history
+ * - Final response
+ *
+ * This uses the dedicated HOD endpoint.
+ * It does not use the Student ticket-detail endpoint.
+ */
+export async function getHodTicketDetails(
+  accessToken,
+  ticketNumber,
+  signal,
+) {
+  const data =
+    await apiRequest(
+      `/tickets/${encodeURIComponent(ticketNumber)}/hod-details`,
+      {
+        accessToken,
+        signal,
+
+        cache: 'no-store',
+
+        errorMessage: (
+          'HOD ticket details could not be loaded. '
+          + 'Please try again.'
+        ),
+      },
+    )
+
+
+  if (
+    data?.ticket?.ticket_number
+      !== ticketNumber
+  ) {
+    throw new Error(
+      'HOD ticket details returned an unexpected response.',
+    )
+  }
+
+
+  return data
+}
+
+
+/*
+ * Downloads an attachment from the HOD ticket review.
+ *
+ * attachmentType must be:
+ * - QUERY
+ * - INFORMATION_REPLY
+ *
+ * Returns a Blob.
+ */
+export function downloadHodTicketAttachment(
+  accessToken,
+  ticketNumber,
+  attachmentId,
+  attachmentType,
+  signal,
+) {
+  if (
+    ![
+      'QUERY',
+      'INFORMATION_REPLY',
+    ].includes(attachmentType)
+  ) {
+    throw new Error(
+      'Invalid HOD attachment type.',
+    )
+  }
+
+
+  const query =
+    new URLSearchParams({
+      attachment_type: attachmentType,
+    })
+
+
+  return apiRequest(
+    `/tickets/${encodeURIComponent(ticketNumber)}/hod-attachments/${encodeURIComponent(attachmentId)}/download?${query}`,
+    {
+      accessToken,
+      signal,
+
+      cache: 'no-store',
+
+      responseType: 'blob',
+
+      errorMessage: (
+        'HOD attachment could not be downloaded. '
+        + 'Please try again.'
       ),
     },
   )
@@ -491,8 +664,7 @@ export function performHodAction(
   return apiRequest(
     `/tickets/${encodeURIComponent(ticketNumber)}/hod-action?${query}`,
     {
-      method:
-        'PATCH',
+      method: 'PATCH',
 
       accessToken,
 

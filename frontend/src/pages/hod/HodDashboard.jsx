@@ -31,7 +31,9 @@ import {
 } from '../../services/hodEscalationService'
 
 import {
+  downloadHodTicketAttachment,
   getHodDashboard,
+  getHodTicketDetails,
   getTicketResponse,
   performHodAction,
   resolveTicket,
@@ -1140,6 +1142,635 @@ function QueryMetadataPanel({
       </div>
 
     </div>
+  )
+}
+
+
+function formatAttachmentSize(value) {
+  const bytes =
+    Number(value)
+
+  if (
+    !Number.isFinite(bytes)
+    || bytes < 0
+  ) {
+    return 'Size unavailable'
+  }
+
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+
+function HodTicketDetailPanel({
+  ticketNumber: selectedTicketNumber,
+  requestKey,
+  detailState,
+  detailError,
+  onDownload,
+  downloadingAttachmentKey,
+  attachmentError,
+}) {
+  const hasMatchingDetail =
+    detailState?.requestKey === requestKey
+    && Boolean(detailState?.data)
+
+  const hasMatchingError =
+    detailError?.requestKey === requestKey
+
+  const isLoading =
+    Boolean(requestKey)
+    && !hasMatchingDetail
+    && !hasMatchingError
+
+  const data =
+    hasMatchingDetail
+      ? detailState.data
+      : null
+
+  const ticket =
+    data?.ticket
+    || {}
+
+  const student =
+    data?.student
+    || {}
+
+  const informationExchange =
+    data?.information_exchange
+    || {}
+
+  const requests =
+    Array.isArray(informationExchange.requests)
+      ? informationExchange.requests
+      : []
+
+  const replies =
+    Array.isArray(informationExchange.replies)
+      ? informationExchange.replies
+      : []
+
+  const queryAttachments =
+    Array.isArray(data?.query_attachments)
+      ? data.query_attachments
+      : []
+
+  const statusHistory =
+    Array.isArray(data?.status_history)
+      ? data.status_history
+      : []
+
+  const escalationHistory =
+    Array.isArray(data?.escalation_history)
+      ? data.escalation_history
+      : []
+
+  const finalResponse =
+    Array.isArray(data?.final_response)
+      ? data.final_response[0]
+      : data?.final_response
+
+  const finalResponseText =
+    typeof finalResponse === 'string'
+      ? finalResponse
+      : (
+        finalResponse?.final_response_text
+        || finalResponse?.message
+        || finalResponse?.ai_draft_text
+        || ''
+      )
+
+  const displayText =
+    (value, fallback = '—') => {
+      const cleaned =
+        cleanText(
+          value === null || value === undefined
+            ? ''
+            : String(value),
+        )
+
+      return cleaned || fallback
+    }
+
+  const renderAttachments =
+    (
+      attachments,
+      attachmentType,
+      emptyMessage,
+    ) => {
+      if (!attachments.length) {
+        return (
+          <p className="rounded-xl bg-slate-50 px-3 py-3 text-[8px] text-slate-500">
+            {emptyMessage}
+          </p>
+        )
+      }
+
+      return (
+        <div className="space-y-2">
+          {attachments.map(
+            (attachment, index) => {
+              const attachmentId =
+                attachment?.attachment_id
+
+              const downloadKey =
+                `${selectedTicketNumber}:${attachmentId || index}`
+
+              const downloading =
+                downloadingAttachmentKey === downloadKey
+
+              return (
+                <div
+                  key={
+                    attachmentId
+                    || `${attachment.file_name || 'attachment'}-${index}`
+                  }
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-[9px] font-bold text-blue-700">
+                      FILE
+                    </div>
+
+                    <div className="min-w-0">
+                      <p className="break-all text-[9px] font-semibold text-slate-800">
+                        {displayText(attachment.file_name, 'Attachment')}
+                      </p>
+
+                      <p className="mt-1 text-[7px] text-slate-500">
+                        {displayText(attachment.mime_type, 'Unknown file type')}
+                        {' · '}
+                        {formatAttachmentSize(attachment.file_size)}
+                        {attachment.uploaded_at
+                          ? ` · ${formatDate(attachment.uploaded_at)}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDownload(
+                        selectedTicketNumber,
+                        attachment,
+                        attachmentType,
+                      )
+                    }
+                    disabled={
+                      !attachmentId
+                      || Boolean(downloadingAttachmentKey)
+                    }
+                    className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-[8px] font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {downloading ? 'Downloading...' : 'Download'}
+                  </button>
+                </div>
+              )
+            },
+          )}
+        </div>
+      )
+    }
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-4 py-4">
+        <div>
+          <h3 className="text-[11px] font-bold text-slate-900">
+            Original query &amp; case history
+          </h3>
+
+          <p className="mt-1 text-[8px] leading-4 text-slate-500">
+            Complete read-only ticket information retrieved through the HOD department-scoped endpoint.
+          </p>
+        </div>
+
+        <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[7px] font-bold text-blue-700">
+          HOD READ ONLY
+        </span>
+      </div>
+
+      {isLoading && (
+        <div className="flex items-center gap-3 px-4 py-8">
+          <div className="h-5 w-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+
+          <p className="text-[9px] text-slate-500">
+            Loading original message, attachments and ticket history...
+          </p>
+        </div>
+      )}
+
+      {hasMatchingError && (
+        <div className="m-4 rounded-xl border border-rose-200 bg-rose-50 p-3">
+          <p className="text-[9px] font-semibold text-rose-700">
+            Ticket details could not be loaded.
+          </p>
+
+          <p className="mt-1 text-[8px] leading-4 text-rose-600">
+            {detailError.message}
+          </p>
+        </div>
+      )}
+
+      {hasMatchingDetail && (
+        <div className="space-y-4 p-4">
+          <div className="grid gap-3 lg:grid-cols-[1.5fr_0.7fr]">
+            <section className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-4">
+              <p className="text-[8px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                Original student message
+              </p>
+
+              <p className="mt-2 whitespace-pre-wrap break-words text-[9px] leading-5 text-slate-700">
+                {displayText(
+                  ticket.message,
+                  'No original student message was recorded.',
+                )}
+              </p>
+            </section>
+
+            <section className="rounded-xl border border-slate-100 bg-white p-4">
+              <p className="text-[8px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                Student information
+              </p>
+
+              <p className="mt-3 text-[10px] font-semibold text-slate-800">
+                {displayText(
+                  student.full_name
+                  || student.name
+                  || ticket.student_name,
+                  'Student name unavailable',
+                )}
+              </p>
+
+              <p className="mt-1 break-all text-[8px] text-slate-500">
+                {displayText(
+                  student.email
+                  || ticket.student_email,
+                  'Student email unavailable',
+                )}
+              </p>
+            </section>
+          </div>
+
+          <section className="rounded-xl border border-slate-100 p-4">
+            <div className="mb-3">
+              <h4 className="text-[9px] font-bold text-slate-800">
+                Original query attachments
+              </h4>
+
+              <p className="mt-1 text-[7px] text-slate-500">
+                Files submitted with the student's original query.
+              </p>
+            </div>
+
+            {renderAttachments(
+              queryAttachments,
+              'QUERY',
+              'No original query attachments were submitted.',
+            )}
+          </section>
+
+          <section className="rounded-xl border border-slate-100 p-4">
+            <div className="mb-3">
+              <h4 className="text-[9px] font-bold text-slate-800">
+                Additional information exchange
+              </h4>
+
+              <p className="mt-1 text-[7px] text-slate-500">
+                Previously sent information requests and the student's replies.
+              </p>
+            </div>
+
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="min-w-0">
+                <h5 className="mb-2 text-[8px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                  Information requests
+                </h5>
+
+                {requests.length === 0 ? (
+                  <p className="rounded-xl bg-slate-50 px-3 py-3 text-[8px] text-slate-500">
+                    No information requests were recorded.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {requests.map(
+                      (request, index) => (
+                        <article
+                          key={
+                            request.response_id
+                            || request.request_id
+                            || index
+                          }
+                          className="rounded-xl border border-amber-100 bg-amber-50/50 p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[8px] font-bold text-amber-800">
+                              Request {index + 1}
+                            </span>
+
+                            <span className="text-[7px] text-slate-500">
+                              {formatDate(
+                                request.sent_at
+                                || request.created_at
+                                || request.approved_at,
+                              )}
+                            </span>
+                          </div>
+
+                          <p className="mt-2 whitespace-pre-wrap break-words text-[8px] leading-5 text-slate-700">
+                            {displayText(
+                              request.final_response_text
+                              || request.message
+                              || request.request_message
+                              || request.ai_draft_text,
+                              'Request message unavailable.',
+                            )}
+                          </p>
+
+                          {(request.delivery_status || request.approval_status) && (
+                            <p className="mt-2 text-[7px] font-semibold text-slate-500">
+                              {displayText(
+                                request.delivery_status
+                                || request.approval_status,
+                              )}
+                            </p>
+                          )}
+                        </article>
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <h5 className="mb-2 text-[8px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                  Student replies
+                </h5>
+
+                {replies.length === 0 ? (
+                  <p className="rounded-xl bg-slate-50 px-3 py-3 text-[8px] text-slate-500">
+                    No student information replies were recorded.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {replies.map(
+                      (reply, index) => {
+                        const replyAttachments =
+                          Array.isArray(reply.attachments)
+                            ? reply.attachments
+                            : []
+
+                        return (
+                          <article
+                            key={
+                              reply.audit_id
+                              || reply.reply_audit_id
+                              || index
+                            }
+                            className="rounded-xl border border-violet-100 bg-violet-50/40 p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[8px] font-bold text-violet-800">
+                                Student reply {index + 1}
+                              </span>
+
+                              <span className="text-[7px] text-slate-500">
+                                {formatDate(reply.created_at)}
+                              </span>
+                            </div>
+
+                            <p className="mt-2 whitespace-pre-wrap break-words text-[8px] leading-5 text-slate-700">
+                              {displayText(
+                                reply.message
+                                || reply.reply_message
+                                || reply.details?.message,
+                                'Reply message unavailable.',
+                              )}
+                            </p>
+
+                            {reply.channel && (
+                              <p className="mt-2 text-[7px] text-slate-500">
+                                Channel: {displayText(reply.channel)}
+                              </p>
+                            )}
+
+                            {replyAttachments.length > 0 && (
+                              <div className="mt-3 border-t border-violet-100 pt-3">
+                                <p className="mb-2 text-[7px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                                  Reply attachments
+                                </p>
+
+                                {renderAttachments(
+                                  replyAttachments,
+                                  'INFORMATION_REPLY',
+                                  'No reply attachments.',
+                                )}
+                              </div>
+                            )}
+                          </article>
+                        )
+                      },
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {attachmentError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[8px] leading-4 text-rose-700">
+              {attachmentError}
+            </div>
+          )}
+
+          <div className="grid gap-3 xl:grid-cols-2">
+            <section className="rounded-xl border border-slate-100 p-4">
+              <h4 className="mb-3 text-[9px] font-bold text-slate-800">
+                Status history
+              </h4>
+
+              {statusHistory.length === 0 ? (
+                <p className="rounded-xl bg-slate-50 px-3 py-3 text-[8px] text-slate-500">
+                  No status history was recorded.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {statusHistory.map(
+                    (event, index) => (
+                      <div
+                        key={
+                          event.history_id
+                          || event.event_sequence
+                          || index
+                        }
+                        className="border-l-2 border-blue-200 pl-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[8px] font-bold text-slate-800">
+                            {event.previous_status
+                              ? `${String(event.previous_status).replace(/_/g, ' ')} → `
+                              : ''}
+                            {displayText(
+                              event.new_status,
+                              'Status updated',
+                            ).replace(/_/g, ' ')}
+                          </p>
+
+                          <span className="text-[7px] text-slate-500">
+                            {formatDate(event.changed_at)}
+                          </span>
+                        </div>
+
+                        {event.change_note && (
+                          <p className="mt-1 whitespace-pre-wrap break-words text-[8px] leading-4 text-slate-600">
+                            {displayText(event.change_note)}
+                          </p>
+                        )}
+
+                        <p className="mt-1 text-[7px] text-slate-400">
+                          By: {displayText(
+                            event.changed_by_name
+                            || event.changed_by_service
+                            || event.changed_by_user_id,
+                            'System',
+                          )}
+                        </p>
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-slate-100 p-4">
+              <h4 className="mb-3 text-[9px] font-bold text-slate-800">
+                Escalation history
+              </h4>
+
+              {escalationHistory.length === 0 ? (
+                <p className="rounded-xl bg-slate-50 px-3 py-3 text-[8px] text-slate-500">
+                  No escalation events were recorded.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {escalationHistory.map(
+                    (event, index) => (
+                      <div
+                        key={
+                          event.escalation_id
+                          || index
+                        }
+                        className="rounded-xl border border-rose-100 bg-rose-50/40 p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[8px] font-bold text-rose-800">
+                            {displayText(
+                              event.escalation_type
+                              || event.target_role,
+                              'Escalation',
+                            ).replace(/_/g, ' ')}
+                          </p>
+
+                          <span className="text-[7px] text-slate-500">
+                            {formatDate(event.escalated_at)}
+                          </span>
+                        </div>
+
+                        <p className="mt-2 whitespace-pre-wrap break-words text-[8px] leading-4 text-slate-700">
+                          {displayText(
+                            event.reason,
+                            'No escalation reason was recorded.',
+                          )}
+                        </p>
+
+                        <div className="mt-2 space-y-1 text-[7px] text-slate-500">
+                          <p>
+                            From: {displayText(
+                              event.escalated_by_name
+                              || event.escalated_by_service
+                              || event.escalated_by_user_id,
+                              'System',
+                            )}
+                          </p>
+
+                          <p>
+                            To: {displayText(
+                              event.escalated_to_name
+                              || event.escalated_to_user_id,
+                              event.target_role || 'Unspecified',
+                            )}
+                          </p>
+
+                          <p>
+                            Status: {displayText(
+                              event.escalation_status,
+                              'Unknown',
+                            ).replace(/_/g, ' ')}
+                          </p>
+                        </div>
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <section className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
+            <h4 className="text-[9px] font-bold text-emerald-900">
+              Final response
+            </h4>
+
+            {finalResponseText ? (
+              <>
+                <p className="mt-2 whitespace-pre-wrap break-words text-[8px] leading-5 text-slate-700">
+                  {displayText(finalResponseText)}
+                </p>
+
+                <div className="mt-2 flex flex-wrap gap-3 text-[7px] text-slate-500">
+                  {finalResponse?.approval_status && (
+                    <span>
+                      Approval: {displayText(finalResponse.approval_status)}
+                    </span>
+                  )}
+
+                  {finalResponse?.delivery_status && (
+                    <span>
+                      Delivery: {displayText(finalResponse.delivery_status)}
+                    </span>
+                  )}
+
+                  {(finalResponse?.sent_at || finalResponse?.created_at) && (
+                    <span>
+                      Date: {formatDate(
+                        finalResponse.sent_at
+                        || finalResponse.created_at,
+                      )}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-[8px] text-slate-600">
+                No final response has been recorded for this ticket.
+              </p>
+            )}
+          </section>
+
+          <p className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-[7px] leading-4 text-blue-700">
+            This panel is read-only for HOD review. Reassignment, override, reply and escalation actions remain in their existing authorized controls.
+          </p>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -3325,6 +3956,26 @@ function HodDashboard({
   ] = useState(false)
 
   const [
+    hodTicketDetail,
+    setHodTicketDetail,
+  ] = useState(null)
+
+  const [
+    hodTicketDetailError,
+    setHodTicketDetailError,
+  ] = useState(null)
+
+  const [
+    hodAttachmentLoading,
+    setHodAttachmentLoading,
+  ] = useState('')
+
+  const [
+    hodAttachmentError,
+    setHodAttachmentError,
+  ] = useState(null)
+
+  const [
     currentTime,
     setCurrentTime,
   ] = useState(null)
@@ -4102,6 +4753,78 @@ function HodDashboard({
     )?.[0]
 
 
+  const selectedHodTicketNumber =
+    page === 'center'
+      ? centerReviewTicketNumber
+      : page === 'queries'
+        ? departmentReviewTicketNumber
+        : page === 'routing'
+          ? routingReviewTicketNumber
+          : ''
+
+  const hodDetailRequestKey =
+    selectedHodTicketNumber
+      ? `${page}:${selectedHodTicketNumber}`
+      : ''
+
+
+  useEffect(() => {
+    if (
+      !accessToken
+      || !selectedHodTicketNumber
+    ) {
+      return undefined
+    }
+
+    let active = true
+
+    const controller =
+      new AbortController()
+
+    getHodTicketDetails(
+      accessToken,
+      selectedHodTicketNumber,
+      controller.signal,
+    )
+      .then((data) => {
+        if (
+          active
+          && !controller.signal.aborted
+        ) {
+          setHodTicketDetail({
+            requestKey: hodDetailRequestKey,
+            data,
+          })
+
+          setHodTicketDetailError(null)
+        }
+      })
+      .catch((error) => {
+        if (
+          active
+          && !controller.signal.aborted
+          && error?.name !== 'AbortError'
+        ) {
+          setHodTicketDetailError({
+            requestKey: hodDetailRequestKey,
+            message:
+              error?.message
+              || 'HOD ticket details could not be loaded.',
+          })
+        }
+      })
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [
+    accessToken,
+    hodDetailRequestKey,
+    selectedHodTicketNumber,
+  ])
+
+
   if (!page) {
     return (
       <Navigate
@@ -4528,6 +5251,94 @@ function HodDashboard({
     }
 
 
+  const handleHodAttachmentDownload =
+    async (
+      selectedNumber,
+      attachment,
+      attachmentType,
+    ) => {
+      const attachmentId =
+        attachment?.attachment_id
+
+      if (
+        !attachmentId
+        || !accessToken
+      ) {
+        return
+      }
+
+      const loadingKey =
+        `${selectedNumber}:${attachmentId}`
+
+      setHodAttachmentLoading(
+        loadingKey,
+      )
+
+      setHodAttachmentError(null)
+
+      try {
+        const blob =
+          await downloadHodTicketAttachment(
+            accessToken,
+            selectedNumber,
+            attachmentId,
+            attachmentType,
+          )
+
+        if (!(blob instanceof Blob)) {
+          throw new Error(
+            'The attachment download returned an invalid file.',
+          )
+        }
+
+        const objectUrl =
+          window.URL.createObjectURL(
+            blob,
+          )
+
+        const link =
+          document.createElement('a')
+
+        link.href =
+          objectUrl
+
+        link.download =
+          String(
+            attachment.file_name
+            || 'attachment',
+          ).replace(
+            /[\\/:*?"<>|]/g,
+            '_',
+          )
+
+        document.body.appendChild(
+          link,
+        )
+
+        link.click()
+        link.remove()
+
+        window.setTimeout(
+          () => {
+            window.URL.revokeObjectURL(
+              objectUrl,
+            )
+          },
+          1000,
+        )
+      } catch (error) {
+        setHodAttachmentError({
+          ticketNumber: selectedNumber,
+          message:
+            error?.message
+            || 'HOD attachment could not be downloaded.',
+        })
+      } finally {
+        setHodAttachmentLoading('')
+      }
+    }
+
+
   const toggleDepartmentReview =
     (ticket) => {
       const number =
@@ -4541,6 +5352,10 @@ function HodDashboard({
             ? ''
             : number,
       )
+
+      setHodTicketDetail(null)
+      setHodTicketDetailError(null)
+      setHodAttachmentError(null)
     }
 
 
@@ -4557,6 +5372,10 @@ function HodDashboard({
             ? ''
             : number,
       )
+
+      setHodTicketDetail(null)
+      setHodTicketDetailError(null)
+      setHodAttachmentError(null)
 
       setSelectedOfficer('')
       setOverrideReason('')
@@ -4585,6 +5404,10 @@ function HodDashboard({
             ? ''
             : number,
       )
+
+      setHodTicketDetail(null)
+      setHodTicketDetailError(null)
+      setHodAttachmentError(null)
 
       setSelectedOfficer('')
     }
@@ -4962,6 +5785,34 @@ function HodDashboard({
                                 }
                                 title="Escalation review"
                               />
+
+
+                                <HodTicketDetailPanel
+                                  ticketNumber={
+                                    number
+                                  }
+                                  requestKey={
+                                    hodDetailRequestKey
+                                  }
+                                  detailState={
+                                    hodTicketDetail
+                                  }
+                                  detailError={
+                                    hodTicketDetailError
+                                  }
+                                  onDownload={
+                                    handleHodAttachmentDownload
+                                  }
+                                  downloadingAttachmentKey={
+                                    hodAttachmentLoading
+                                  }
+                                  attachmentError={
+                                    hodAttachmentError?.ticketNumber
+                                    === number
+                                      ? hodAttachmentError.message
+                                      : ''
+                                  }
+                                />
 
 
                               <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
@@ -5999,12 +6850,35 @@ function HodDashboard({
                                 />
 
 
-                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                                <HodTicketDetailPanel
+                                  ticketNumber={
+                                    number
+                                  }
+                                  requestKey={
+                                    hodDetailRequestKey
+                                  }
+                                  detailState={
+                                    hodTicketDetail
+                                  }
+                                  detailError={
+                                    hodTicketDetailError
+                                  }
+                                  onDownload={
+                                    handleHodAttachmentDownload
+                                  }
+                                  downloadingAttachmentKey={
+                                    hodAttachmentLoading
+                                  }
+                                  attachmentError={
+                                    hodAttachmentError?.ticketNumber
+                                    === number
+                                      ? hodAttachmentError.message
+                                      : ''
+                                  }
+                                />
 
-                                  <p className="max-w-3xl text-[8px] leading-4 text-slate-500">
-                                    This HOD endpoint currently exposes operational metadata, ownership and SLA information.
-                                    The full student message is not returned here, so this view does not invent missing content.
-                                  </p>
+
+                                <div className="flex flex-wrap items-center justify-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
 
 
                                   <button
@@ -6301,6 +7175,34 @@ function HodDashboard({
                                     currentTime
                                   }
                                   title="Routing decision"
+                                />
+
+
+                                <HodTicketDetailPanel
+                                  ticketNumber={
+                                    number
+                                  }
+                                  requestKey={
+                                    hodDetailRequestKey
+                                  }
+                                  detailState={
+                                    hodTicketDetail
+                                  }
+                                  detailError={
+                                    hodTicketDetailError
+                                  }
+                                  onDownload={
+                                    handleHodAttachmentDownload
+                                  }
+                                  downloadingAttachmentKey={
+                                    hodAttachmentLoading
+                                  }
+                                  attachmentError={
+                                    hodAttachmentError?.ticketNumber
+                                    === number
+                                      ? hodAttachmentError.message
+                                      : ''
+                                  }
                                 />
 
 

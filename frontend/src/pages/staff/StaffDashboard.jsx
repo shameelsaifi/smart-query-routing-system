@@ -1102,11 +1102,13 @@ function TicketPanel({
   profile,
   accessToken,
   startingTicket,
+  resolvingTicket,
   responseTicket,
   infoTicket,
   setResponseTicket,
   setInfoTicket,
   handleStartWork,
+  handleResolve,
   onInformationRequested,
   onEscalated,
   onClose,
@@ -1520,6 +1522,38 @@ function TicketPanel({
                     infoOpen
                       ? 'Cancel Information Request'
                       : 'Request More Information'
+                  }
+                </button>
+
+
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                  <p className="text-[9px] font-bold text-emerald-800">
+                    Resolution requirement
+                  </p>
+                  <p className="mt-1 text-[9px] leading-4 text-emerald-700">
+                    An approved FINAL response must be delivered before resolution.
+                  </p>
+                </div>
+
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleResolve(
+                      number,
+                    )
+                  }
+                  disabled={
+                    resolvingTicket
+                    === number
+                  }
+                  className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-[10px] font-semibold text-white disabled:opacity-50"
+                >
+                  {
+                    resolvingTicket
+                    === number
+                      ? 'Resolving...'
+                      : 'Resolve Ticket'
                   }
                 </button>
 
@@ -2212,6 +2246,35 @@ function StaffDashboard({
     }
 
 
+  const handleResolve =
+    async (number) => {
+      const confirmed =
+        window.confirm(
+          `Mark ${number} as resolved? `
+          + 'An approved final response must already '
+          + 'have been delivered to the student.',
+        )
+
+      if (!confirmed) {
+        return
+      }
+
+      setResponseTicket(
+        null,
+      )
+
+      setInfoTicket(
+        null,
+      )
+
+      setLocalMessage('')
+
+      await handleResolveTicket(
+        number,
+      )
+    }
+
+
   const reset = () => {
     setSearch('')
     setSource('ALL')
@@ -2402,6 +2465,9 @@ function StaffDashboard({
       startingTicket={
         startingTicket
       }
+      resolvingTicket={
+        resolvingTicket
+      }
       responseTicket={
         responseTicket
       }
@@ -2416,6 +2482,9 @@ function StaffDashboard({
       }
       handleStartWork={
         handleStartWork
+      }
+      handleResolve={
+        handleResolve
       }
       onInformationRequested={
         informationRequested
@@ -2473,6 +2542,9 @@ function StaffDashboard({
       startingTicket={
         startingTicket
       }
+      resolvingTicket={
+        resolvingTicket
+      }
       responseTicket={
         responseTicket
       }
@@ -2487,6 +2559,9 @@ function StaffDashboard({
       }
       handleStartWork={
         handleStartWork
+      }
+      handleResolve={
+        handleResolve
       }
       onInformationRequested={
         informationRequested
